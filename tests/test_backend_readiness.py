@@ -500,6 +500,23 @@ def test_no_liveness_signal_is_ever_sent_to_a_recorded_pid(runtime_dir, monkeypa
     ):
         pass
 
+    # The recorded holder is only read while the lock is taken, so wait on one.
+    (runtime_dir / provision.LOCK_HOLDER_FILENAME).write_text(
+        json.dumps({"pid": 4242, "backend": BEAT_CUDA}), encoding="utf-8"
+    )
+    attempts = iter([False, False, True])
+    monkeypatch.setattr(provision, "_try_lock", lambda descriptor: next(attempts))
+    monkeypatch.setattr(provision, "_unlock", lambda descriptor: None)
+    monkeypatch.setattr(provision, "_LOCK_POLL_S", 0.0)
+    messages: list[str] = []
+    with provision._provisioning_lock(
+        runtime_dir, backend=BEAT_CPU, status_cb=messages.append
+    ):
+        pass
+    assert len(messages) == 1
+    assert BEAT_CUDA in messages[0]
+    assert next(attempts, None) is None
+
 
 def test_the_lock_is_released_when_provisioning_fails(
     runtime_dir, no_gpu, fake_julia, monkeypatch
