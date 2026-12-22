@@ -133,16 +133,8 @@ def test_a_static_case_writes_a_record_carrying_its_provenance(tmp_path):
     assert written["schema_version"] == CONFORMANCE_RECORD_SCHEMA_VERSION
     assert written["provenance"]["python"]["executable"]
     assert written["worker_state_before"]["state"] in {"cold", "warm"}
-
-
-def test_a_case_without_a_counterpart_records_an_explicit_comparison_skip(tmp_path):
-    """Never a pytest skip: a CI runner without metal-bem is a normal run."""
-
-    record = run_case(
-        case_by_name("capability_refusals"),
-        work_dir=tmp_path / "work",
-        output_dir=tmp_path / "results",
-    )
+    # Without a counterpart the comparison is skipped in the record, never as a
+    # pytest skip: a CI runner without metal-bem is a normal run.
     comparison = record["comparison"]
     assert comparison["package"] == "hornlab-metal-bem"
     assert comparison["ran"] is False

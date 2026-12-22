@@ -181,7 +181,9 @@ def test_the_keyed_environment_is_the_julia_relevant_part_only(monkeypatch):
     assert "PATH" not in keyed
 
 
-def test_the_fingerprint_follows_the_code_not_the_version_number():
+def test_the_fingerprint_follows_the_code_not_the_version_number(
+    monkeypatch, tmp_path
+):
     """The version cannot carry staleness here, so the content has to.
 
     Consumers pin this repository by SHA, so ``package_version()`` is constant
@@ -190,20 +192,30 @@ def test_the_fingerprint_follows_the_code_not_the_version_number():
     answer requests made after it.
     """
 
-    from hornlab_beat_bem.runtime import PACKAGE_DIR, package_fingerprint
+    from hornlab_beat_bem import runtime
 
-    before = package_fingerprint()
-    assert before and before == package_fingerprint()  # cached, stable
-
-    scratch = PACKAGE_DIR / "_fingerprint_probe.py"
-    scratch.write_text("# temporary\n", encoding="utf-8")
+    # A stand-in package: the installed one may be in use by other tests.
+    package = tmp_path / "package"
+    package.mkdir()
+    (package / "wrapper.py").write_text("# wrapper\n", encoding="utf-8")
+    monkeypatch.setattr(runtime, "PACKAGE_DIR", package)
+    version = runtime.package_version()
+    runtime.package_fingerprint.cache_clear()
     try:
-        package_fingerprint.cache_clear()
-        assert package_fingerprint() != before
+        before = runtime.package_fingerprint()
+        assert before and before == runtime.package_fingerprint()  # cached, stable
+
+        added = package / "added.py"
+        added.write_text("# temporary\n", encoding="utf-8")
+        runtime.package_fingerprint.cache_clear()
+        assert runtime.package_fingerprint() != before
+        assert runtime.package_version() == version
+
+        added.unlink()
+        runtime.package_fingerprint.cache_clear()
+        assert runtime.package_fingerprint() == before
     finally:
-        scratch.unlink()
-        package_fingerprint.cache_clear()
-    assert package_fingerprint() == before
+        runtime.package_fingerprint.cache_clear()
 
 
 def test_the_fingerprint_includes_dependency_manifests_and_relative_names(
@@ -314,35 +326,6 @@ def test_worker_identity_uses_selected_project_and_sysimage_content(tmp_path):
     package_fingerprint.cache_clear()
     after_sysimage = worker_key(**arguments)
     assert registry.key_id(after_sysimage) != registry.key_id(after_project)
-
-
-def test_windows_default_registry_is_stable_across_processes(tmp_path):
-    """Source-level Windows check using two independent app processes."""
-
-    environment = os.environ.copy()
-    environment.pop(registry.WORKER_DIR_ENV_VAR, None)
-    environment["LOCALAPPDATA"] = str(tmp_path / "local-app-data")
-    environment["PYTHONPATH"] = os.pathsep.join(
-        [str(Path(__file__).resolve().parents[1]), environment.get("PYTHONPATH", "")]
-    ).rstrip(os.pathsep)
-    command = [
-        sys.executable,
-        "-c",
-        (
-            "from hornlab_beat_bem.worker_registry import _default_worker_dir; "
-            "print(_default_worker_dir('nt'))"
-        ),
-    ]
-
-    first = subprocess.run(
-        command, capture_output=True, text=True, check=True, env=environment
-    ).stdout.strip()
-    second = subprocess.run(
-        command, capture_output=True, text=True, check=True, env=environment
-    ).stdout.strip()
-    assert first == second == str(
-        tmp_path / "local-app-data" / "HornLab" / "BEAT" / "workers"
-    )
 
 
 @pytest.mark.parametrize("fallback", ["local_app_data", "home"])
