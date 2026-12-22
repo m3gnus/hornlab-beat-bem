@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import tomllib
+from pathlib import Path
 
 import pytest
 
@@ -86,6 +87,14 @@ def test_existing_julia_skips_the_julia_download(runtime_dir, monkeypatch, tmp_p
     assert provision.provisioned_julia(runtime_dir) == str(fake_julia)
 
 
+def _assert_instantiated_then_probed(steps, project, backend, module):
+    """"ready" needs both: the packages, and proof that the device works."""
+    assert [(name, env) for name, env, _ in steps] == [(project, backend)] * 2
+    assert "Pkg.instantiate()" in steps[0][2]
+    assert f"import {module};" in steps[1][2]
+    assert f"{module}.functional()" in steps[1][2]
+
+
 def test_backend_gating_matches_hardware(runtime_dir, monkeypatch, tmp_path):
     """A ROCm-only host provisions ROCm and skips CUDA, and vice versa."""
 
@@ -102,18 +111,20 @@ def test_backend_gating_matches_hardware(runtime_dir, monkeypatch, tmp_path):
     )
     assert cuda_state["status"] == "skipped"
 
-    probes: list[str] = []
+    steps: list[tuple[str, str, str]] = []
     monkeypatch.setattr(
         provision,
         "_run_julia_step",
-        lambda julia, code, **kwargs: probes.append(str(kwargs["project"])),
+        lambda julia, code, **kwargs: steps.append(
+            (Path(kwargs["project"]).name, kwargs["env_backend"], code)
+        ),
     )
     rocm_state = provision.provision_gpu(
         runtime_dir, backend="rocm", status_cb=lambda _: None
     )
     assert rocm_state["status"] == "ready"
     assert rocm_state["backend"] == "rocm"
-    assert all(path.endswith("julia_rocm") for path in probes)
+    _assert_instantiated_then_probed(steps, "julia_rocm", "rocm", "AMDGPU")
 
 
 def test_cli_if_gpu_gate_exits_quietly_without_any_gpu(runtime_dir, monkeypatch, capsys):
@@ -217,16 +228,18 @@ def test_metal_host_provisions_metal_and_skips_the_others(runtime_dir, monkeypat
         runtime_dir, backend="cuda", status_cb=lambda _: None
     )["status"] == "skipped"
 
-    probes: list[str] = []
+    steps: list[tuple[str, str, str]] = []
     monkeypatch.setattr(
         provision,
         "_run_julia_step",
-        lambda julia, code, **kwargs: probes.append(str(kwargs["project"])),
+        lambda julia, code, **kwargs: steps.append(
+            (Path(kwargs["project"]).name, kwargs["env_backend"], code)
+        ),
     )
     state = provision.provision_gpu(runtime_dir, backend="metal", status_cb=lambda _: None)
     assert state["status"] == "ready"
     assert state["backend"] == "metal"
-    assert all(path.endswith("julia_metal") for path in probes)
+    _assert_instantiated_then_probed(steps, "julia_metal", "metal", "Metal")
 
 
 @pytest.fixture()
@@ -428,11 +441,23 @@ def test_a_cpu_ready_runtime_does_not_satisfy_a_gpu_request(runtime_dir, fake_ju
     assert all(str(call["project"]).endswith("julia_cuda") for call in julia_steps)
 
 
-def test_a_gpu_ready_runtime_does_not_satisfy_a_cpu_request(runtime_dir, no_gpu, fake_julia, julia_steps):
+@pytest.mark.parametrize("record", [provision.STATE_FILENAME, "state-cpu.json"])
+def test_a_gpu_ready_runtime_does_not_satisfy_a_cpu_request(
+    runtime_dir, no_gpu, fake_julia, julia_steps, record
+):
+    """Whichever file it is in, a CUDA record is not an answer about the CPU."""
+    # Everything but the backend matches the CPU request.
+    project = PACKAGE_DIR / "julia"
     runtime_dir.mkdir(parents=True)
-    (runtime_dir / provision.STATE_FILENAME).write_text(
+    (runtime_dir / record).write_text(
         json.dumps(
-            {"status": "ready", "backend": "cuda", "julia_executable": str(fake_julia)}
+            {
+                "status": "ready",
+                "backend": "cuda",
+                "project": str(project),
+                "package_fingerprint": runtime.package_fingerprint(project),
+                "julia_executable": str(fake_julia),
+            }
         ),
         encoding="utf-8",
     )
@@ -535,6 +560,9 @@ def test_a_ready_record_for_a_project_that_moved_is_not_reused(runtime_dir, no_g
                 "status": "ready",
                 "backend": BEAT_CPU,
                 "project": "/somewhere/else/hornlab_beat_bem/julia",
+                "package_fingerprint": runtime.package_fingerprint(
+                    PACKAGE_DIR / "julia"
+                ),
                 "julia_executable": str(fake_julia),
             }
         ),

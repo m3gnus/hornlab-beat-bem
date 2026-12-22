@@ -256,7 +256,8 @@ end
     @test !get(operators, :on_gpu, true)
     @test operators.regular_pairs > length(element_indices) * length(element_indices)
     @test operators.singular_pairs == singular_cache.pair_count
-    @test operators.image_singular_pairs >= 0
+    # Faces sharing a vertex with a mirrored face, counted in the mesh file.
+    @test operators.image_singular_pairs == 4
     @test sum(abs2, operators.single_layer) > 0
     @test all(isfinite, real.(operators.double_layer))
     @test all(isfinite, imag.(operators.double_layer))
@@ -353,7 +354,8 @@ end
     @test !get(operators, :on_gpu, true)
     @test operators.regular_pairs > 2 * length(element_indices) * length(element_indices)
     @test operators.singular_pairs == singular_cache.pair_count
-    @test operators.image_singular_pairs >= 0
+    # Counted in the mesh file: 4 across x, 19 across y, none across both.
+    @test operators.image_singular_pairs == 23
     @test sum(abs2, operators.single_layer) > 0
     @test all(isfinite, real.(operators.hypersingular))
     @test all(isfinite, imag.(operators.hypersingular))
